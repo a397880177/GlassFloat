@@ -180,7 +180,7 @@ final class PiPManager: NSObject, ObservableObject {
         let audio = AVAudioSession.sharedInstance()
         let attached = hostView.superview != nil
         let possible = pipController?.isPictureInPicturePossible ?? false
-        return "图层已挂载=\(attached)，possible=\(possible)，音频类别=\(audio.category.rawValue)，音频会话活跃=\(audio.isActive)"
+        return "图层已挂载=\(attached)，possible=\(possible)，音频类别=\(audio.category.rawValue)"
     }
 
     // MARK: - 帧渲染
