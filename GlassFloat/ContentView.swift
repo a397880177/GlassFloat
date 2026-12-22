@@ -24,24 +24,11 @@ struct ContentView: View {
             }
             .navigationBarTitle("GlassFloat", displayMode: .inline)
             .overlay(alignment: .top) {
-                ForEach(visibleStickerIndices, id: \.self) { index in
-                    let sticker = store.stickers[index]
-                    FloatingPanel(
-                        sticker: sticker,
-                        position: Binding(
-                            get: { CGPoint(x: sticker.posX, y: sticker.posY) },
-                            set: { point in
-                                store.stickers[index].posX = point.x
-                                store.stickers[index].posY = point.y
-                            }
-                        )
-                    ) {
-                        withAnimation(.spring(response: 0.3)) {
-                            visibleIDs.remove(sticker.id)
-                        }
-                    }
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                }
+                StickerOverlay(
+                    store: store,
+                    indices: visibleStickerIndices,
+                    visibleIDs: $visibleIDs
+                )
             }
         }
     }
@@ -121,8 +108,7 @@ struct ContentView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             ForEach(store.stickers.indices, id: \.self) { index in
-                let sticker = store.stickers[index]
-                Toggle(isOn: stickerToggleBinding(for: sticker)) {
+                Toggle(isOn: stickerToggleBinding(for: store.stickers[index])) {
                     Text("贴纸 \(index + 1)")
                 }
                 .toggleStyle(.switch)
@@ -179,6 +165,50 @@ struct ContentView: View {
         }
         .padding(18)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+/// 叠放在页面顶部的 App 内独立浮窗层。
+private struct StickerOverlay: View {
+    @ObservedObject var store: StickerStore
+    let indices: [Int]
+    @Binding var visibleIDs: Set<UUID>
+
+    var body: some View {
+        ForEach(indices, id: \.self) { index in
+            StickerOverlayPanel(
+                sticker: store.stickers[index],
+                index: index,
+                store: store,
+                visibleIDs: $visibleIDs
+            )
+        }
+    }
+}
+
+/// 单张可拖动浮窗及其位置/关闭绑定。
+private struct StickerOverlayPanel: View {
+    let sticker: Sticker
+    let index: Int
+    @ObservedObject var store: StickerStore
+    @Binding var visibleIDs: Set<UUID>
+
+    var body: some View {
+        FloatingPanel(
+            sticker: sticker,
+            position: Binding(
+                get: { CGPoint(x: sticker.posX, y: sticker.posY) },
+                set: { point in
+                    store.stickers[index].posX = point.x
+                    store.stickers[index].posY = point.y
+                }
+            )
+        ) {
+            withAnimation(.spring(response: 0.3)) {
+                visibleIDs.remove(sticker.id)
+            }
+        }
+        .transition(.move(edge: .top).combined(with: .opacity))
     }
 }
 
