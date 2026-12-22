@@ -3,6 +3,7 @@ import AVKit
 import Combine
 import CoreMedia
 import CoreVideo
+import ObjectiveC
 import QuartzCore
 import SwiftUI
 import UIKit
@@ -71,7 +72,9 @@ final class PiPManager: NSObject, ObservableObject {
             let controller = AVPictureInPictureController(contentSource: source)
             controller.delegate = self
             controller.canStartPictureInPictureAutomaticallyFromInline = true
-            controller.requiresLinearPlayback = true
+            // 隐藏播放/暂停、快进快退、进度条等播放器控件，只保留关闭/返回窗口按钮，
+            // 让画中画呈现为干净的悬浮内容小窗，而不是视频播放器。
+            applyHiddenControlsStyle(to: controller)
 
             observation = controller.observe(
                 \.isPictureInPicturePossible,
@@ -159,6 +162,40 @@ final class PiPManager: NSObject, ObservableObject {
         }
     }
 
+    /// 通过 AVKit 已有的 controlsStyle 属性隐藏播放/暂停、快进快退、进度条等播放控件。
+    /// 仅当 setter 或实例变量确实存在时才写入，避免在未知系统版本上因 KVC 未定义键而崩溃。
+    private func applyHiddenControlsStyle(to controller: AVPictureInPictureController) {
+        let key = "controlsStyle"
+        let setter = NSSelectorFromString("setControlsStyle:")
+        if controller.responds(to: setter) {
+            controller.setValue(1, forKey: key)
+            return
+        }
+        // KVC 也可以直接访问 _controlsStyle 实例变量
+        var cls: AnyClass? = type(of: controller)
+        while let current = cls {
+            var count: UInt32 = 0
+            if let ivars = class_copyIvarList(current, &count) {
+                var found = false
+                for i in 0..<Int(count) {
+                    if let cName = ivar_getName(ivars[i]) {
+                        let name = String(cString: cName)
+                        if name == "_controlsStyle" || name == "controlsStyle" {
+                            found = true
+                            break
+                        }
+                    }
+                }
+                free(ivars)
+                if found {
+                    controller.setValue(1, forKey: key)
+                    return
+                }
+            }
+            cls = class_getSuperclass(current)
+        }
+    }
+
     private func tryStartIfPossible() {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.wantsToStart,
@@ -182,14 +219,17 @@ final class PiPManager: NSObject, ObservableObject {
 
     private func startFeedingFrames() {
         guard frameTimer == nil else { return }
-        frameTimer = Timer.scheduledTimer(
+        // 加入 .common 模式：拖动/滚动等跟踪状态下也持续补帧，静态内容刷新不中断
+        let timer = Timer(
             timeInterval: 0.5,
             target: self,
             selector: #selector(feedFrame),
             userInfo: nil,
             repeats: true
         )
-        frameTimer?.tolerance = 0.1
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        frameTimer = timer
     }
 
     private func stopFeedingFrames() {
@@ -207,7 +247,7 @@ final class PiPManager: NSObject, ObservableObject {
         // 关键：时间戳用当前媒体时间（与图层默认的 mach_absolute_time 时间线一致），
         // 不能从 0 开始累加，否则帧会被安排在“过去”而不显示。
         let now = CMTime(seconds: CACurrentMediaTime(), preferredTimescale: 60)
-        var timing = CMSampleTimingInfo(
+        let timing = CMSampleTimingInfo(
             duration: CMTime(seconds: 1, preferredTimescale: 60),
             presentationTimeStamp: now,
             decodeTimeStamp: now
@@ -220,17 +260,11 @@ final class PiPManager: NSObject, ObservableObject {
             formatDescriptionOut: &formatDescription
         ) == noErr, let format = formatDescription else { return }
 
-        var sampleBuffer: CMSampleBuffer?
-        guard CMSampleBufferCreateForImageBuffer(
-            allocator: kCFAllocatorDefault,
+        guard let sample = try? CMSampleBuffer(
             imageBuffer: pixelBuffer,
-            dataReady: true,
-            makeDataReadyCallback: nil,
-            refcon: nil,
             formatDescription: format,
-            sampleTiming: &timing,
-            sampleBufferOut: &sampleBuffer
-        ) == noErr, let sample = sampleBuffer else { return }
+            sampleTiming: timing
+        ) else { return }
 
         // 标记立即显示，避免首帧因时间戳调度延迟导致 possible 迟迟不置位
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
@@ -250,9 +284,67 @@ final class PiPManager: NSObject, ObservableObject {
     }
 
     /// 把所有内容画成一张 640x360 的卡片帧（黑底白字，数量自适应，字体跟随系统动态字体）。
+    /// 文字/圆角卡片必须用 UIKit 的 UIGraphicsImageRenderer 绘制（它会把绘图文境设为当前上下文）；
+    /// 直接在裸 CGContext 上调用 NSString.draw / UIBezierPath.fill 会因为当前 UIKit 上下文为空而静默不画，只剩黑底。
     private func makePixelBuffer(stickers: [Sticker]) -> CVPixelBuffer? {
         let width = 640
         let height = 360
+        let size = CGSize(width: width, height: height)
+
+        let renderFormat = UIGraphicsImageRendererFormat()
+        renderFormat.scale = 1
+        renderFormat.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: renderFormat)
+        let image = renderer.image { renderContext in
+            let cg = renderContext.cgContext
+            UIColor.black.setFill()
+            cg.fill(CGRect(origin: .zero, size: size))
+
+            // 系统动态字体基准字号（跟随手机「字体大小」设置）
+            let dynamicBase = UIFont.preferredFont(forTextStyle: .body).pointSize
+            let titleAttributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: max(14, dynamicBase - 1), weight: .semibold),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.7)
+            ]
+            NSString(string: "✦ GlassFloat · \(stickers.count) 条内容")
+                .draw(at: CGPoint(x: 24, y: 16), withAttributes: titleAttributes)
+
+            // 根据数量自适应卡片高度，最多显示 6 条（再多会太挤）
+            let visible = Array(stickers.prefix(6))
+            let top: CGFloat = 48
+            let bottom: CGFloat = 16
+            let gap: CGFloat = 10
+            let availableHeight = CGFloat(height) - top - bottom
+            let cardHeight = (availableHeight - gap * CGFloat(max(visible.count - 1, 0)))
+                / CGFloat(max(visible.count, 1))
+
+            for (index, sticker) in visible.enumerated() {
+                let y = top + CGFloat(index) * (cardHeight + gap)
+                let rect = CGRect(x: 20, y: y, width: CGFloat(width - 40), height: cardHeight)
+                let path = UIBezierPath(roundedRect: rect, cornerRadius: 18)
+                UIColor.black.withAlphaComponent(0.9).setFill()
+                path.fill()
+                UIColor.white.withAlphaComponent(0.25).setStroke()
+                path.lineWidth = 1.5
+                path.stroke()
+
+                // 字号 = 系统动态字号 × 该条目的倍率，并限制在卡片高度内
+                let fontSize = min(dynamicBase * sticker.scale, cardHeight * 0.62)
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: max(11, fontSize), weight: .semibold),
+                    .foregroundColor: UIColor.white
+                ]
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.lineBreakMode = .byTruncatingTail
+                var textAttributes = attributes
+                textAttributes[.paragraphStyle] = paragraph
+                NSString(string: sticker.content)
+                    .draw(in: rect.insetBy(dx: 18, dy: 6), withAttributes: textAttributes)
+            }
+        }
+
+        guard let cgImage = image.cgImage else { return nil }
+
         var buffer: CVPixelBuffer?
         // 关键：必须带 kCVPixelBufferIOSurfacePropertiesKey，否则画中画窗口只显示灰色占位
         let options: [CFString: Any] = [
@@ -283,55 +375,8 @@ final class PiPManager: NSObject, ObservableObject {
             bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
         ) else { return nil }
 
-        // 黑色背景
-        UIColor.black.setFill()
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: 1, y: -1)
-
-        // 系统动态字体基准字号（跟随手机「字体大小」设置）
-        let dynamicBase = UIFont.preferredFont(forTextStyle: .body).pointSize
-        let titleAttributes: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: max(14, dynamicBase - 1), weight: .semibold),
-            .foregroundColor: UIColor.white.withAlphaComponent(0.7)
-        ]
-        NSString(string: "✦ GlassFloat · \(stickers.count) 条内容")
-            .draw(at: CGPoint(x: 24, y: 16), withAttributes: titleAttributes)
-
-        // 根据数量自适应卡片高度，最多显示 6 条（再多会太挤）
-        let visible = Array(stickers.prefix(6))
-        let top: CGFloat = 48
-        let bottom: CGFloat = 16
-        let gap: CGFloat = 10
-        let availableHeight = CGFloat(height) - top - bottom
-        let cardHeight = (availableHeight - gap * CGFloat(max(visible.count - 1, 0)))
-            / CGFloat(max(visible.count, 1))
-
-        for (index, sticker) in visible.enumerated() {
-            let y = top + CGFloat(index) * (cardHeight + gap)
-            let rect = CGRect(x: 20, y: y, width: CGFloat(width - 40), height: cardHeight)
-            let path = UIBezierPath(roundedRect: rect, cornerRadius: 18)
-            UIColor.black.withAlphaComponent(0.9).setFill()
-            path.fill()
-            UIColor.white.withAlphaComponent(0.25).setStroke()
-            path.lineWidth = 1.5
-            path.stroke()
-
-            // 字号 = 系统动态字号 × 该条目的倍率，并限制在卡片高度内
-            let fontSize = min(dynamicBase * sticker.scale, cardHeight * 0.62)
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: max(11, fontSize), weight: .semibold),
-                .foregroundColor: UIColor.white
-            ]
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineBreakMode = .byTruncatingTail
-            var textAttributes = attributes
-            textAttributes[.paragraphStyle] = paragraph
-            NSString(string: sticker.content)
-                .draw(in: rect.insetBy(dx: 18, dy: 6), withAttributes: textAttributes)
-        }
-
+        // 把带文字的 CGImage 画进像素缓冲（位图上下文直接绘制，无需翻转）
+        context.draw(cgImage, in: CGRect(origin: .zero, size: size))
         return pixelBuffer
     }
 }
@@ -395,7 +440,7 @@ extension PiPManager: AVPictureInPictureSampleBufferPlaybackDelegate {
         _ pictureInPictureController: AVPictureInPictureController,
         setPlaying playing: Bool
     ) {
-        // 画面由帧定时器持续刷新，无需响应播放/暂停控制
+        // 忽略播放/暂停状态：内容由帧定时器持续刷新，不因系统播放状态而停更
     }
 
     func pictureInPictureControllerTimeRangeForPlayback(
@@ -424,6 +469,7 @@ extension PiPManager: AVPictureInPictureSampleBufferPlaybackDelegate {
         skipByInterval skipInterval: CMTime,
         completion completionHandler: @escaping @Sendable () -> Void
     ) {
+        // 不做任何跳转；立即回调完成，避免系统等待
         completionHandler()
     }
 }
