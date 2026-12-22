@@ -39,9 +39,9 @@ struct ContentView: View {
 
     private var hero: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("悬浮贴纸 · 自由增删", systemImage: "sparkles.rectangle.stack")
+            Label("悬浮窗 · 自由增删", systemImage: "sparkles.rectangle.stack")
                 .font(.largeTitle.bold())
-            Text("黑底白字，字体跟随手机。可任意增删改内容、调整大小。App 内每个贴纸独立浮窗；跨 App 时合并进画中画小窗。")
+            Text("黑底白字，字体跟随手机。可任意增删改内容、调整大小。App 内每条内容独立浮窗；跨 App 时合并进画中画小窗。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -50,7 +50,7 @@ struct ContentView: View {
     private var editorSection: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("贴纸内容 · 可增删改")
+                Text("内容 · 可增删改")
                     .font(.headline)
                 Spacer()
                 Button {
@@ -104,12 +104,12 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("App 内独立浮窗", systemImage: "rectangle.on.rectangle")
                 .font(.headline)
-            Text("每个贴纸可单独开关、独立拖动，数量不限。")
+            Text("每条内容可单独开关、独立拖动，数量不限。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             ForEach(store.stickers.indices, id: \.self) { index in
                 Toggle(isOn: stickerToggleBinding(for: store.stickers[index])) {
-                    Text("贴纸 \(index + 1)")
+                    Text("内容 \(index + 1)")
                 }
                 .toggleStyle(.switch)
             }
@@ -137,7 +137,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("跨 App 悬浮（画中画）", systemImage: "pip")
                 .font(.headline)
-            Text("所有贴纸合并显示在同一个小窗中，浮在其他 App / 主屏幕上层。编辑内容或调整大小后小窗自动刷新（最多显示前 6 张）。")
+            Text("所有内容合并显示在同一个小窗中，浮在其他 App / 主屏幕上层。编辑内容或调整大小后小窗自动刷新（最多显示前 6 条）。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             HStack(spacing: 12) {

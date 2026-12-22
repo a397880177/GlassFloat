@@ -26,7 +26,7 @@ final class StickerStore: ObservableObject {
         didSet { save() }
     }
 
-    private let storageKey = "glassfloat_stickers_v1"
+    private let storageKey = "glassfloat_stickers_v2"
 
     init() {
         if let data = UserDefaults.standard.data(forKey: storageKey),
@@ -34,9 +34,9 @@ final class StickerStore: ObservableObject {
             stickers = decoded
         } else {
             stickers = [
-                Sticker(content: "贴纸 1 · 内容可任意修改", posX: -90, posY: 130),
-                Sticker(content: "贴纸 2 · 随时回到 App 编辑", posX: -20, posY: 240),
-                Sticker(content: "贴纸 3 · 浮在其他 App 上层", posX: 50, posY: 350)
+                Sticker(content: "内容 1 · 可任意修改", posX: -90, posY: 130),
+                Sticker(content: "内容 2 · 随时回到 App 编辑", posX: -20, posY: 240),
+                Sticker(content: "内容 3 · 浮在其他 App 上层", posX: 50, posY: 350)
             ]
         }
     }
@@ -48,7 +48,7 @@ final class StickerStore: ObservableObject {
 
     func addSticker() {
         stickers.append(Sticker(
-            content: "新贴纸 \(stickers.count + 1) · 点这里编辑",
+            content: "新内容 \(stickers.count + 1) · 点这里编辑",
             posX: 0,
             posY: 130 + CGFloat(stickers.count % 5) * 110
         ))

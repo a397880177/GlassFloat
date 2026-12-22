@@ -11,16 +11,13 @@ struct FloatingPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("贴纸")
-                    .font(.headline)
-                    .foregroundColor(.white)
                 Spacer()
                 Button(action: onClose) {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundColor(.white.opacity(0.8))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("关闭贴纸")
+                .accessibilityLabel("关闭悬浮窗")
             }
 
             Text(sticker.content)
