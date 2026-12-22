@@ -11,7 +11,13 @@ jobs:
         uses: actions/checkout@v4
 
       - name: 安装 ldid（用于巨魔所需的假签名）
-        run: brew install ldid
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          brew install ldid || true
+          if ! command -v ldid >/dev/null 2>&1; then
+            brew link --overwrite ldid || true
+          fi
+          command -v ldid
 
       - name: 编译 App（不签名）
         run: |
