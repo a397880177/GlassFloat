@@ -1,0 +1,188 @@
+import SwiftUI
+
+struct ContentView: View {
+    @EnvironmentObject private var pip: PiPManager
+    @ObservedObject private var store = StickerStore.shared
+    @State private var visibleIDs: Set<UUID> = []
+
+    var body: some View {
+        NavigationView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    hero
+                    editorSection
+                    inAppCard
+                    pipCard
+                    if !pip.isSupported {
+                        Text("当前设备或系统版本不支持画中画，App 内独立浮窗仍可正常使用。")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                    Spacer(minLength: 40)
+                }
+                .padding(24)
+            }
+            .navigationBarTitle("GlassFloat", displayMode: .inline)
+            .overlay(alignment: .top) {
+                ForEach(visibleStickerIndices, id: \.self) { index in
+                    let sticker = store.stickers[index]
+                    FloatingPanel(
+                        sticker: sticker,
+                        position: Binding(
+                            get: { CGPoint(x: sticker.posX, y: sticker.posY) },
+                            set: { point in
+                                store.stickers[index].posX = point.x
+                                store.stickers[index].posY = point.y
+                            }
+                        )
+                    ) {
+                        withAnimation(.spring(response: 0.3)) {
+                            visibleIDs.remove(sticker.id)
+                        }
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+        }
+    }
+
+    private var visibleStickerIndices: [Int] {
+        store.stickers.indices.filter { visibleIDs.contains(store.stickers[$0].id) }
+    }
+
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("悬浮贴纸 · 自由增删", systemImage: "sparkles.rectangle.stack")
+                .font(.largeTitle.bold())
+            Text("黑底白字，字体跟随手机。可任意增删改内容、调整大小。App 内每个贴纸独立浮窗；跨 App 时合并进画中画小窗。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var editorSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("贴纸内容 · 可增删改")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    withAnimation { store.addSticker() }
+                } label: {
+                    Label("添加", systemImage: "plus.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                }
+            }
+
+            ForEach($store.stickers) { $sticker in
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .top, spacing: 8) {
+                        TextEditor(text: $sticker.content)
+                            .frame(height: 60)
+                            .padding(8)
+                            .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
+                            .foregroundColor(.white)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.25), lineWidth: 1)
+                            }
+                        Button {
+                            withAnimation { store.removeSticker(sticker.id) }
+                        } label: {
+                            Image(systemName: "trash.circle.fill")
+                                .foregroundStyle(.red)
+                                .font(.title3)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.stickers.count <= 1)
+                    }
+
+                    HStack(spacing: 10) {
+                        Text("大小")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Slider(value: $sticker.scale, in: 0.6...1.6, step: 0.05)
+                        Text("\(Int(sticker.scale * 100))%")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 38, alignment: .trailing)
+                    }
+                }
+                .padding(12)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
+    }
+
+    private var inAppCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("App 内独立浮窗", systemImage: "rectangle.on.rectangle")
+                .font(.headline)
+            Text("每个贴纸可单独开关、独立拖动，数量不限。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            ForEach(store.stickers.indices, id: \.self) { index in
+                let sticker = store.stickers[index]
+                Toggle(isOn: stickerToggleBinding(for: sticker)) {
+                    Text("贴纸 \(index + 1)")
+                }
+                .toggleStyle(.switch)
+            }
+        }
+        .padding(18)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func stickerToggleBinding(for sticker: Sticker) -> Binding<Bool> {
+        Binding(
+            get: { visibleIDs.contains(sticker.id) },
+            set: { on in
+                withAnimation(.spring(response: 0.3)) {
+                    if on {
+                        visibleIDs.insert(sticker.id)
+                    } else {
+                        visibleIDs.remove(sticker.id)
+                    }
+                }
+            }
+        )
+    }
+
+    private var pipCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("跨 App 悬浮（画中画）", systemImage: "pip")
+                .font(.headline)
+            Text("所有贴纸合并显示在同一个小窗中，浮在其他 App / 主屏幕上层。编辑内容或调整大小后小窗自动刷新（最多显示前 6 张）。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                Button {
+                    pip.start()
+                } label: {
+                    Label(pip.isPiPActive ? "重新启动" : "启动画中画悬浮", systemImage: "pip.enter")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!pip.isSupported)
+
+                Button {
+                    pip.stop()
+                } label: {
+                    Label("关闭", systemImage: "pip.exit")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!pip.isPiPActive)
+            }
+            Text(pip.statusMessage)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(18)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+#Preview {
+    ContentView()
+        .environmentObject(PiPManager.shared)
+}

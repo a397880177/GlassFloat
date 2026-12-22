@@ -1,0 +1,45 @@
+name: 编译悬浮贴纸 IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 ldid（用于巨魔所需的假签名）
+        run: brew install ldid
+
+      - name: 编译 App（不签名）
+        run: |
+          xcodebuild -project GlassFloat.xcodeproj \
+            -scheme GlassFloat \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ./DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: 假签名并打包 IPA
+        run: |
+          APP=$(find ./DerivedData -type d -name "GlassFloat.app" | head -n 1)
+          if [ -z "$APP" ]; then
+            echo "找不到 GlassFloat.app，编译可能失败"
+            exit 1
+          fi
+          echo "找到 App: $APP"
+          ldid -S "$APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry GlassFloat.ipa Payload
+          echo "IPA 打包完成: $(ls -lh GlassFloat.ipa)"
+
+      - name: 上传 IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: GlassFloat-IPA
+          path: GlassFloat.ipa
+          if-no-files-found: error
