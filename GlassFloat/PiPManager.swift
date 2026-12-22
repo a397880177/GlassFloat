@@ -50,7 +50,7 @@ final class PiPManager: NSObject, ObservableObject {
         if pipController == nil {
             let source = AVPictureInPictureController.ContentSource(
                 sampleBufferDisplayLayer: displayLayer,
-                playbackDelegate: nil
+                playbackDelegate: self
             )
             let controller = AVPictureInPictureController(contentSource: source)
             controller.delegate = self
@@ -293,5 +293,29 @@ extension PiPManager: AVPictureInPictureControllerDelegate {
             self.isPiPActive = false
             self.statusMessage = "画中画已关闭"
         }
+    }
+}
+
+// MARK: - AVPictureInPictureSampleBufferPlaybackDelegate
+
+extension PiPManager: AVPictureInPictureSampleBufferPlaybackDelegate {
+    func pictureInPictureController(
+        _ pictureInPictureController: AVPictureInPictureController,
+        setPlaying playing: Bool
+    ) {
+        // 画面由帧定时器持续刷新，无需响应播放/暂停控制
+    }
+
+    func pictureInPictureControllerTimeRangeForPlayback(
+        _ pictureInPictureController: AVPictureInPictureController
+    ) -> CMTimeRange {
+        // 当作直播画面：无限时长
+        CMTimeRange(start: .zero, duration: .positiveInfinity)
+    }
+
+    func pictureInPictureControllerIsPlaybackPaused(
+        _ pictureInPictureController: AVPictureInPictureController
+    ) -> Bool {
+        false
     }
 }
