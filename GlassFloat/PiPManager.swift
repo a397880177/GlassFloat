@@ -318,4 +318,19 @@ extension PiPManager: AVPictureInPictureSampleBufferPlaybackDelegate {
     ) -> Bool {
         false
     }
+
+    func pictureInPictureController(
+        _ pictureInPictureController: AVPictureInPictureController,
+        didTransitionToRenderSize newRenderSize: CMVideoDimensions
+    ) {
+        // 小窗尺寸变化时无需额外处理（画面由帧定时器持续刷新）
+    }
+
+    func pictureInPictureController(
+        _ pictureInPictureController: AVPictureInPictureController,
+        skipByInterval skipInterval: CMTime,
+        completion completionHandler: @escaping @Sendable () -> Void
+    ) {
+        completionHandler()
+    }
 }
