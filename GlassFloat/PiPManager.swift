@@ -9,7 +9,7 @@ import SwiftUI
 import UIKit
 
 /// 通过系统画中画（Picture-in-Picture）实现"悬浮在所有 App 上层"。
-/// iOS 限制：一个 App 同一时间只能显示一个 PiP 窗口，因此多条内容合并渲染在一帧里。
+/// iOS 限制：一个 App 同一时间只能显示一个 PiP 窗口，因此把多条内容按各自坐标分开渲染在同一帧画布里。
 final class PiPManager: NSObject, ObservableObject {
     static let shared = PiPManager()
 
@@ -309,37 +309,50 @@ final class PiPManager: NSObject, ObservableObject {
             NSString(string: "✦ GlassFloat · \(stickers.count) 条内容")
                 .draw(at: CGPoint(x: 24, y: 16), withAttributes: titleAttributes)
 
-            // 根据数量自适应卡片高度，最多显示 6 条（再多会太挤）
+            // iOS 系统同一时刻只允许一个画中画窗口，无法创建多个系统级 PiP；
+            // 因此在一个 PiP 画布里按每条内容各自的 (posX, posY) 独立坐标分开摆放卡片，
+            // 把 App 内拖动好的相对位置原样映射进来，而不是把内容堆成一张居中列表。
             let visible = Array(stickers.prefix(6))
-            let top: CGFloat = 48
-            let bottom: CGFloat = 16
-            let gap: CGFloat = 10
-            let availableHeight = CGFloat(height) - top - bottom
-            let cardHeight = (availableHeight - gap * CGFloat(max(visible.count - 1, 0)))
-                / CGFloat(max(visible.count, 1))
+            let phoneWidth: CGFloat = 390
+            let posScaleX: CGFloat = 0.62
+            let posScaleY: CGFloat = 0.40
+            let cardWidth: CGFloat = 190
+            let cardHeight: CGFloat = 78
+            let margin: CGFloat = 8
 
-            for (index, sticker) in visible.enumerated() {
-                let y = top + CGFloat(index) * (cardHeight + gap)
-                let rect = CGRect(x: 20, y: y, width: CGFloat(width - 40), height: cardHeight)
-                let path = UIBezierPath(roundedRect: rect, cornerRadius: 18)
-                UIColor.black.withAlphaComponent(0.9).setFill()
+            for sticker in visible {
+                let scaledWidth = min(max(cardWidth * sticker.scale, 120), 300)
+                let scaledHeight = min(max(cardHeight * sticker.scale, 58), 104)
+                // App 内 posX 是相对屏幕顶部中央的偏移，posY 是距屏幕顶部的距离
+                var centerX = CGFloat(width) / 2 + sticker.posX * posScaleX
+                var topY = 46 + (sticker.posY - 130) * posScaleY
+                centerX = min(max(centerX, margin + scaledWidth / 2), CGFloat(width) - margin - scaledWidth / 2)
+                topY = min(max(topY, 38), CGFloat(height) - margin - scaledHeight)
+                let rect = CGRect(
+                    x: centerX - scaledWidth / 2,
+                    y: topY,
+                    width: scaledWidth,
+                    height: scaledHeight
+                )
+
+                let path = UIBezierPath(roundedRect: rect, cornerRadius: 14)
+                UIColor.black.withAlphaComponent(0.92).setFill()
                 path.fill()
-                UIColor.white.withAlphaComponent(0.25).setStroke()
+                UIColor.white.withAlphaComponent(0.3).setStroke()
                 path.lineWidth = 1.5
                 path.stroke()
 
                 // 字号 = 系统动态字号 × 该条目的倍率，并限制在卡片高度内
-                let fontSize = min(dynamicBase * sticker.scale, cardHeight * 0.62)
-                let attributes: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: max(11, fontSize), weight: .semibold),
-                    .foregroundColor: UIColor.white
-                ]
+                let fontSize = min(dynamicBase * sticker.scale * 0.9, scaledHeight * 0.5)
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.lineBreakMode = .byTruncatingTail
-                var textAttributes = attributes
-                textAttributes[.paragraphStyle] = paragraph
+                let textAttributes: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: max(12, fontSize), weight: .semibold),
+                    .foregroundColor: UIColor.white,
+                    .paragraphStyle: paragraph
+                ]
                 NSString(string: sticker.content)
-                    .draw(in: rect.insetBy(dx: 18, dy: 6), withAttributes: textAttributes)
+                    .draw(in: rect.insetBy(dx: 14, dy: 8), withAttributes: textAttributes)
             }
         }
 
@@ -397,7 +410,7 @@ extension PiPManager: AVPictureInPictureControllerDelegate {
         wantsToStart = false
         DispatchQueue.main.async {
             self.isPiPActive = true
-            self.statusMessage = "已启动：\(self.store.stickers.count) 条内容合并在小窗中悬浮"
+            self.statusMessage = "已启动：\(self.store.stickers.count) 条内容按各自位置分开显示在画中画小窗"
         }
     }
 

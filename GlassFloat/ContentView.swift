@@ -137,7 +137,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("跨 App 悬浮（画中画）", systemImage: "pip")
                 .font(.headline)
-            Text("所有内容合并显示在同一个小窗中，浮在其他 App / 主屏幕上层。编辑内容或调整大小后小窗自动刷新（最多显示前 6 条）。")
+            Text("iOS 同一时间只允许一个画中画窗口：多条内容会按各自拖动好的位置分开显示在同一个画中画布里，浮在其他 App / 主屏幕上层。编辑内容、拖动位置或调整大小后小窗自动刷新（最多显示前 6 条）。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             HStack(spacing: 12) {
