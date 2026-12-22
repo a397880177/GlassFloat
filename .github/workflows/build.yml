@@ -37,9 +37,10 @@ jobs:
             exit 1
           fi
           echo "找到 App: $APP"
-          EXEC=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist")
+          EXEC=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist" 2>/dev/null || true)
           if [ -z "$EXEC" ]; then EXEC="GlassFloat"; fi
           echo "可执行文件: $EXEC"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist" || true
           ls -l "$APP/$EXEC"
           ldid -S "$APP/$EXEC"
           find "$APP" -name "*.dylib" -print0 | xargs -0 -I{} ldid -S {} || true
