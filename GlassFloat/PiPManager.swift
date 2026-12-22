@@ -3,19 +3,9 @@ import AVKit
 import Combine
 import CoreMedia
 import CoreVideo
+import QuartzCore
 import SwiftUI
 import UIKit
-
-/// 承载 AVSampleBufferDisplayLayer 的宿主视图。
-/// 关键点：AVKit 只会为“真正挂在可见窗口视图层级里”的图层启动画中画，
-/// 脱离视图层级的孤立 AVSampleBufferDisplayLayer 会让 isPictureInPicturePossible 一直为 false。
-final class PiPHostView: UIView {
-    override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
-
-    var sampleBufferDisplayLayer: AVSampleBufferDisplayLayer {
-        layer as! AVSampleBufferDisplayLayer
-    }
-}
 
 /// 通过系统画中画（Picture-in-Picture）实现"悬浮在所有 App 上层"。
 /// iOS 限制：一个 App 同一时间只能显示一个 PiP 窗口，因此多条内容合并渲染在一帧里。
@@ -26,12 +16,13 @@ final class PiPManager: NSObject, ObservableObject {
     @Published var statusMessage = "尚未启动画中画"
 
     private let store = StickerStore.shared
-    private let hostView = PiPHostView(frame: CGRect(x: 0, y: 0, width: 4, height: 4))
-    private var displayLayer: AVSampleBufferDisplayLayer { hostView.sampleBufferDisplayLayer }
+    /// 承载 AVSampleBufferDisplayLayer 的透明宿主视图：必须挂在可见窗口的视图层级里，
+    /// 且图层尺寸与窗口一致（参考 UIPiPView 的做法，alpha=0 不影响画中画取帧）。
+    private let hostView = UIView()
+    private let displayLayer = AVSampleBufferDisplayLayer()
     private var pipController: AVPictureInPictureController?
     private var observation: NSKeyValueObservation?
     private var frameTimer: Timer?
-    private var frameCount: Int64 = 0
     private var wantsToStart = false
     private var startAttemptToken = 0
     private var cancellable: AnyCancellable?
@@ -40,9 +31,11 @@ final class PiPManager: NSObject, ObservableObject {
         super.init()
         hostView.isUserInteractionEnabled = false
         hostView.backgroundColor = .clear
+        hostView.alpha = 0
         hostView.clipsToBounds = true
         hostView.accessibilityElementsHidden = true
         displayLayer.videoGravity = .resizeAspect
+        hostView.layer.addSublayer(displayLayer)
         // 任意内容变化 → 立刻重新渲染下一帧
         cancellable = store.$stickers
             .receive(on: DispatchQueue.main)
@@ -63,7 +56,7 @@ final class PiPManager: NSObject, ObservableObject {
             return
         }
 
-        // 1. 必须先把 displayLayer 所在的宿主视图挂到可见窗口上
+        // 1. 先把图层宿主挂到可见窗口上（全窗口尺寸、透明、不可交互）
         attachHostView()
 
         // 2. 配置音频会话（playback + moviePlayback），失败时如实显示原因
@@ -139,20 +132,21 @@ final class PiPManager: NSObject, ObservableObject {
     // MARK: - 启动辅助
 
     private func attachHostView() {
-        guard hostView.superview == nil else { return }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
         guard let windowScene = scene,
               let window = windowScene.windows.first(where: { $0.isKeyWindow }) ?? windowScene.windows.first
         else { return }
 
-        // 放在窗口左下角，4x4 点的小块：必须在屏幕内且可见，但几乎不可察觉
-        let side: CGFloat = 4
-        let y = max(window.bounds.height - side, 0)
-        hostView.frame = CGRect(x: 0, y: y, width: side, height: side)
-        hostView.isHidden = false
-        hostView.alpha = 1
-        window.insertSubview(hostView, at: 0)
+        if hostView.superview !== window {
+            hostView.removeFromSuperview()
+            window.insertSubview(hostView, at: 0)
+        }
+        hostView.frame = window.bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        displayLayer.frame = hostView.bounds
+        CATransaction.commit()
     }
 
     private func configureAudioSession() {
@@ -180,7 +174,8 @@ final class PiPManager: NSObject, ObservableObject {
         let audio = AVAudioSession.sharedInstance()
         let attached = hostView.superview != nil
         let possible = pipController?.isPictureInPicturePossible ?? false
-        return "图层已挂载=\(attached)，possible=\(possible)，音频类别=\(audio.category.rawValue)"
+        let layerStatus = displayLayer.status == .failed ? "failed" : (displayLayer.status == .rendering ? "rendering" : "ready")
+        return "图层已挂载=\(attached)，possible=\(possible)，图层状态=\(layerStatus)，音频类别=\(audio.category.rawValue)"
     }
 
     // MARK: - 帧渲染
@@ -209,12 +204,14 @@ final class PiPManager: NSObject, ObservableObject {
     private func renderFrame() {
         guard let pixelBuffer = makePixelBuffer(stickers: store.stickers) else { return }
 
+        // 关键：时间戳用当前媒体时间（与图层默认的 mach_absolute_time 时间线一致），
+        // 不能从 0 开始累加，否则帧会被安排在“过去”而不显示。
+        let now = CMTime(seconds: CACurrentMediaTime(), preferredTimescale: 60)
         var timing = CMSampleTimingInfo(
-            duration: CMTime(value: 1, timescale: 2),
-            presentationTimeStamp: CMTime(value: frameCount, timescale: 2),
-            decodeTimeStamp: .invalid
+            duration: CMTime(seconds: 1, preferredTimescale: 60),
+            presentationTimeStamp: now,
+            decodeTimeStamp: now
         )
-        frameCount += 1
 
         var formatDescription: CMVideoFormatDescription?
         guard CMVideoFormatDescriptionCreateForImageBuffer(
@@ -246,10 +243,10 @@ final class PiPManager: NSObject, ObservableObject {
             )
         }
 
-        displayLayer.enqueue(sample)
         if displayLayer.status == .failed {
             displayLayer.flush()
         }
+        displayLayer.enqueue(sample)
     }
 
     /// 把所有内容画成一张 640x360 的卡片帧（黑底白字，数量自适应，字体跟随系统动态字体）。
@@ -257,9 +254,11 @@ final class PiPManager: NSObject, ObservableObject {
         let width = 640
         let height = 360
         var buffer: CVPixelBuffer?
+        // 关键：必须带 kCVPixelBufferIOSurfacePropertiesKey，否则画中画窗口只显示灰色占位
         let options: [CFString: Any] = [
             kCVPixelBufferCGImageCompatibilityKey: true,
-            kCVPixelBufferCGBitmapContextCompatibilityKey: true
+            kCVPixelBufferCGBitmapContextCompatibilityKey: true,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any]
         ]
         let status = CVPixelBufferCreate(
             kCFAllocatorDefault,
@@ -297,7 +296,7 @@ final class PiPManager: NSObject, ObservableObject {
             .font: UIFont.systemFont(ofSize: max(14, dynamicBase - 1), weight: .semibold),
             .foregroundColor: UIColor.white.withAlphaComponent(0.7)
         ]
-        NSString(string: "✦ GlassFloat · \(stickers.count) 项")
+        NSString(string: "✦ GlassFloat · \(stickers.count) 条内容")
             .draw(at: CGPoint(x: 24, y: 16), withAttributes: titleAttributes)
 
         // 根据数量自适应卡片高度，最多显示 6 条（再多会太挤）
@@ -402,8 +401,9 @@ extension PiPManager: AVPictureInPictureSampleBufferPlaybackDelegate {
     func pictureInPictureControllerTimeRangeForPlayback(
         _ pictureInPictureController: AVPictureInPictureController
     ) -> CMTimeRange {
-        // 当作直播画面：无限时长
-        CMTimeRange(start: .zero, duration: .positiveInfinity)
+        // 用有限的超长时间线（24 小时）代替 .positiveInfinity：
+        // 无限时长会被系统判定为“直播”，出现“直播”角标；有限时长则是普通内容样式。
+        CMTimeRange(start: .zero, duration: CMTime(value: 3600 * 24, timescale: 1))
     }
 
     func pictureInPictureControllerIsPlaybackPaused(
