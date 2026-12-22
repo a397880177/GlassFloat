@@ -205,7 +205,7 @@ private struct StickerOverlayPanel: View {
             )
         ) {
             withAnimation(.spring(response: 0.3)) {
-                visibleIDs.remove(sticker.id)
+                _ = visibleIDs.remove(sticker.id)
             }
         }
         .transition(.move(edge: .top).combined(with: .opacity))
